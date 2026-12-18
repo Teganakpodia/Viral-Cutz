@@ -1,0 +1,132 @@
+name: viralcut
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: viralcut
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-viralcut}
+      POSTGRES_DB: viralcut
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U viralcut -d viralcut"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "5432:5432"
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    ports:
+      - "6379:6379"
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://viralcut:${POSTGRES_PASSWORD:-viralcut}@postgres:5432/viralcut
+      REDIS_URL: redis://redis:6379
+      STORAGE_DRIVER: local
+      MEDIA_DIR: /app/.data/media
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4.1-mini}
+      WHISPER_API_KEY: ${WHISPER_API_KEY:-}
+      WHISPER_BASE_URL: ${WHISPER_BASE_URL:-https://api.openai.com/v1}
+      WHISPER_MODEL: ${WHISPER_MODEL:-whisper-1}
+      ENABLE_JUDGE_PASS: ${ENABLE_JUDGE_PASS:-true}
+      RATE_LIMIT_PER_HOUR: ${RATE_LIMIT_PER_HOUR:-5}
+      JOB_RETENTION_HOURS: ${JOB_RETENTION_HOURS:-24}
+      CAPTION_FONT: ${CAPTION_FONT:-Arial}
+      VERTICAL_MODE: ${VERTICAL_MODE:-blur}
+    volumes:
+      - media-data:/app/.data/media
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+  worker:
+    build: .
+    restart: unless-stopped
+    command: ["npm", "run", "worker"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://viralcut:${POSTGRES_PASSWORD:-viralcut}@postgres:5432/viralcut
+      REDIS_URL: redis://redis:6379
+      STORAGE_DRIVER: local
+      MEDIA_DIR: /app/.data/media
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4.1-mini}
+      WHISPER_API_KEY: ${WHISPER_API_KEY:-}
+      WHISPER_BASE_URL: ${WHISPER_BASE_URL:-https://api.openai.com/v1}
+      WHISPER_MODEL: ${WHISPER_MODEL:-whisper-1}
+      ENABLE_JUDGE_PASS: ${ENABLE_JUDGE_PASS:-true}
+      CAPTION_FONT: ${CAPTION_FONT:-Arial}
+      VERTICAL_MODE: ${VERTICAL_MODE:-blur}
+    volumes:
+      - media-data:/app/.data/media
+
+  cleanup:
+    build: .
+    restart: unless-stopped
+    command:
+      [
+        "sh",
+        "-c",
+        "while true; do npm run cleanup || true; sleep 3600; done",
+      ]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://viralcut:${POSTGRES_PASSWORD:-viralcut}@postgres:5432/viralcut
+      REDIS_URL: redis://redis:6379
+      STORAGE_DRIVER: local
+      MEDIA_DIR: /app/.data/media
+      JOB_RETENTION_HOURS: ${JOB_RETENTION_HOURS:-24}
+    volumes:
+      - media-data:/app/.data/media
+
+volumes:
+  postgres-data:
+  redis-data:
+  media-data:
